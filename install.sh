@@ -681,43 +681,69 @@ list_choices() {
     return 0
 }
 
-# -- ask_step <step> <title>; the same choices in the terminal, switched by number. Leaves the
-# ones that are on in PICKED
+# -- category_name <key>; what a category is called over its group
+category_name() {
+    case "$1" in
+        terminal) echo "Terminal" ;;
+        browser) echo "Browser" ;;
+        editor) echo "Editor" ;;
+        fileExplorer) echo "File manager" ;;
+        audioSettings) echo "Volume control" ;;
+        portals) echo "Desktop portals" ;;
+        *) echo "$1" ;;
+    esac
+}
+
+# -- ask_step <step> <title>; the same choices in the terminal, switched by number. A
+# row with a category is one pick of its group: it starts picked or not like the
+# window's radio, and picking it takes the pick from the others in its group. The
+# rows left on end up in PICKED; a category's pick in PICKED_CATEGORY, as
+# category:name, which is the same thing --app-picks takes
 PICKED=()
+PICKED_CATEGORY=()
 ask_step() {
     local step=$1 title=$2
-    local -a ids=() labels=() sums=() on=() fixed=()
-    local id label sum is inst with auto n reply bad mark
-    # not split on tabs: bash runs those together, and an empty field would vanish. The two _s
-    # take the category and kind fields; one pick a category arrives with its own step
-    while IFS=$'\037' read -r _ id label sum is inst with auto _ _; do
-        ids+=("$id") labels+=("$label") sums+=("$sum")
+    local -a ids=() labels=() sums=() on=() cats=()
+    local id label sum is inst with auto category kind n reply bad mark
+    # not split on tabs: bash runs those together, and an empty field would vanish
+    while IFS=$'\037' read -r _ id label sum is inst with auto category kind; do
+        ids+=("$id") labels+=("$label") sums+=("$sum") cats+=("$category")
         if [[ $inst == 1 ]]; then
             # there already, but still a choice: keeping it picked keeps it, and
             # picking something else in its place is what makes the install swap it
             is=1
             sums[-1]+=" (installed)"
-            fixed+=("")
         elif [[ $with == 1 ]] && addon_wanted keybinds; then
-            fixed+=("comes with the dotfiles") is=1
+            # comes with the dotfiles, and still a choice: a switch of its own
+            # starts on, but a category's row starts off when the group already
+            # has its answer -- the window's radio says which, and only a pick
+            # or the row's own on says it here
+            sums[-1]+=" (comes with the dotfiles)"
+            [[ -z $category ]] && is=1
         else
-            fixed+=("")
             [[ $auto == 1 ]] && addon_wanted keybinds && is=1
         fi
         on+=("$is")
     done < <(choice_rows "$step" | tr '\t' '\037')
     PICKED=()
+    PICKED_CATEGORY=()
     (( ${#ids[@]} )) || return 0
 
     while true; do
         echo
         echo "$title"
         for n in "${!ids[@]}"; do
-            mark=" "
-            [[ ${on[n]} == 1 ]] && mark="x"
-            if [[ -n ${fixed[n]} ]]; then
-                printf '  [x]  -  %-27s %s\n' "${labels[n]}" "(${fixed[n]})"
+            # a group's name over its first row, the way the window draws it
+            if [[ -n ${cats[n]} && (n -eq 0 || ${cats[n - 1]} != "${cats[n]}") ]]; then
+                printf '\n  %s:\n' "$(category_name "${cats[n]}")"
+            fi
+            if [[ -n ${cats[n]} ]]; then
+                mark=" "
+                [[ ${on[n]} == 1 ]] && mark="x"
+                printf '  (%s) %2d  %-27s %s\n' "$mark" "$((n + 1))" "${labels[n]}" "${sums[n]}"
             else
+                mark=" "
+                [[ ${on[n]} == 1 ]] && mark="x"
                 printf '  [%s] %2d  %-27s %s\n' "$mark" "$((n + 1))" "${labels[n]}" "${sums[n]}"
             fi
         done
@@ -728,11 +754,20 @@ ask_step() {
         for n in ${reply//,/ }; do
             if [[ $n == all || $n == none ]]; then
                 for id in "${!ids[@]}"; do
-                    [[ -n ${fixed[id]} ]] && continue
+                    # a category's pick is not all or none: only a number takes it
+                    [[ -n ${cats[id]} ]] && continue
                     if [[ $n == all ]]; then on[id]=1; else on[id]=0; fi
                 done
-            elif [[ $n =~ ^[1-9][0-9]?$ ]] && (( n <= ${#ids[@]} )) && [[ -z ${fixed[n - 1]} ]]; then
-                on[n - 1]=$((1 - on[n - 1]))
+            elif [[ $n =~ ^[1-9][0-9]?$ ]] && (( n <= ${#ids[@]} )); then
+                local i=$((n - 1))
+                if [[ -n ${cats[i]} ]]; then
+                    for id in "${!ids[@]}"; do
+                        [[ ${cats[id]} == "${cats[i]}" ]] && on[id]=0
+                    done
+                    on[i]=1
+                else
+                    on[i]=$((1 - on[i]))
+                fi
             else
                 bad+=" $n"
             fi
@@ -740,12 +775,29 @@ ask_step() {
         [[ -n $bad ]] && echo "Nothing to switch at:$bad"
     done
     for n in "${!ids[@]}"; do
-        [[ ${on[n]} == 1 && -z ${fixed[n]} ]] && PICKED+=("${ids[n]}")
+        [[ ${on[n]} == 1 ]] || continue
+        if [[ -n ${cats[n]} ]]; then
+            PICKED_CATEGORY+=("${cats[n]}:${ids[n]}")
+        else
+            PICKED+=("${ids[n]}")
+        fi
     done
     return 0
 }
 
 joined() { local IFS=,; printf '%s' "$*"; }
+
+# -- app_picks_take <list>; note the categories' picks the terminal asked for, as
+# the category:name pairs ask_step leaves in PICKED_CATEGORY. The ids come from the
+# choice rows, so they are known good; a later step for a category wins
+app_picks_take() {
+    local entry
+    for entry in ${1//,/ }; do
+        [[ -n $entry ]] || continue
+        APP_PICKS[${entry%%:*}]=${entry#*:}
+    done
+    APP_PICKS_SET=true
+}
 
 # Everything the window asks, in its order. A step a flag has already answered is left out
 ask_choices() {
@@ -755,6 +807,7 @@ ask_choices() {
     if ! $ADDONS_NAMED; then
         ask_step addons "Your system"
         WANTED=("${PICKED[@]+"${PICKED[@]}"}")
+        app_picks_take "$(joined "${PICKED_CATEGORY[@]+"${PICKED_CATEGORY[@]}"}")"
     fi
     if $ASK_FEATURES && $INSTALL_DEPS; then
         ask_step features "Features"
@@ -763,6 +816,7 @@ ask_choices() {
     if ! $APPS_NAMED; then
         ask_step apps "Apps"
         apps_set "$(joined "${PICKED[@]+"${PICKED[@]}"}")"
+        app_picks_take "$(joined "${PICKED_CATEGORY[@]+"${PICKED_CATEGORY[@]}"}")"
     fi
     if ! $COMPONENTS_SET && addon_wanted keybinds; then
         ask_step components "Optional parts of the dotfiles (the rest come anyway)$(
