@@ -25,6 +25,9 @@ Singleton {
     property int code: -1
     property string reason: ""
     property var warnings: []
+    // the notes the run sent while it goes, kept beside the warnings the exit
+    // brings so both show: the exit's list would otherwise write over them
+    property var noteWarnings: []
     property bool cancelled: false
     // whether anything starts the shell at the next login
     property bool autostarts: false
@@ -156,6 +159,12 @@ Singleton {
         case "note":
             if (ev.text === "autostarts")
                 root.autostarts = true;
+            else {
+                // something the run wants on the card rather than only in the
+                // log it scrolls through -- the picks' replacements, for one
+                root.noteWarnings = root.noteWarnings.concat(ev.text);
+                root.warnings = root.noteWarnings;
+            }
             break;
         case "live":
             root.live = ev.text;
@@ -175,7 +184,7 @@ Singleton {
             root.finished = true;
             root.code = ev.code;
             root.reason = ev.reason || "";
-            root.warnings = ev.warnings || [];
+            root.warnings = (ev.warnings || []).concat(root.noteWarnings);
             root.live = "";
             root.ask = null;
             if (ev.code === 0 && !ev.cancelled)

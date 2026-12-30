@@ -275,9 +275,11 @@ ShellRoot {
     // line said and settle all of it again, so the switches are what counts and
     // anything else (--repo-only, --shell-dir and friends) rides along. A row
     // with a category is one pick of its group, so it does not travel with the
-    // switches: the picks go as --app-picks, which names them by their category
+    // switches: the picks go as --app-picks, which names them by their category.
+    // Only what is on goes, whatever it is: an off switch that still travels
+    // would turn itself back on underneath the pointer
     function install(): void {
-        const plain = list => list.filter(c => !root.locked(c) && (c.category ?? "") === "").map(c => c.id).join(",");
+        const plain = list => list.filter(c => !root.locked(c) && (c.category ?? "") === "" && root.isOn(c)).map(c => c.id).join(",");
         const out = root.given.concat(["--without", "all", "--with", plain(root.addons), "--features", plain(root.featureChoices), "--apps", plain(root.appChoices), "--components", root.dotsOn ? plain(root.componentChoices) : "", "--app-picks", root.picked()]);
         out.push(root.ping ? "--ping" : "--no-ping");
         Install.start(out);
