@@ -99,6 +99,47 @@ sddm_theme() {
     printf '%s' "$theme"
 }
 
+# Whether Wormhole is there, the way wormhole-portal.sh sees it, without needing its
+# script: the binary, and the portal file it registers with xdg-desktop-portal
+wormhole_installed() {
+    local d
+    command -v wormhole >/dev/null || return 1
+    for d in "${XDG_DATA_HOME:-$HOME/.local/share}" /usr/local/share /usr/share; do
+        [[ -f $d/xdg-desktop-portal/portals/wormhole.portal ]] && return 0
+    done
+    return 1
+}
+
+# Whether the desktop portals answer with Wormhole today, by the same line its
+# script greps for
+wormhole_configured() {
+    local f="${XDG_CONFIG_HOME:-$HOME/.config}/xdg-desktop-portal/portals.conf"
+    [[ -f $f ]] && grep -Eq '^[[:space:]]*[^#;]*wormhole' "$f"
+}
+
+# -- addon_installed <name>; whether what an add-on puts there is already there,
+# so it shows as a choice with a mark on it, not as something settled
+addon_installed() {
+    case "$1" in
+        login-screen)
+            case $(sddm_theme) in
+                novae | cykler-caelestia) return 0 ;;
+            esac
+            return 1
+            ;;
+        keybinds)
+            # the lua config these dotfiles bring; stock Hyprland has no such file
+            [[ -f ${XDG_CONFIG_HOME:-$HOME/.config}/hypr/variables.lua ]] && return 0
+            return 1
+            ;;
+        wormhole)
+            wormhole_installed && return 0
+            return 1
+            ;;
+    esac
+    return 1
+}
+
 addon_label() {
     case "$1" in
         login-screen) echo "SDDM login screen" ;;
@@ -399,6 +440,36 @@ print(",".join(m["name"] for n, g in groups.items() for m in g.get("members", []
 PY3
 }
 
+# -- component_installed <name>; whether the app a component brings is on the machine.
+# Its packages are not the honest signal on Fedora, where only the config lands, so
+# the command each one runs is checked instead. The ones that differ from their
+# component's name: the hooks run codium and code, discord brings Equibop, zen's
+# browser is zen-browser, and pear-desktop still ships a youtube-music command
+component_installed() {
+    local exec
+    case "$1" in
+        vscodium) exec=codium ;;
+        vscode) exec=code ;;
+        discord) exec=equibop ;;
+        zen) exec=zen-browser ;;
+        youtube-music) exec=youtube-music ;;
+        *) exec="$1" ;;
+    esac
+    command -v "$exec" >/dev/null
+}
+
+# -- feature_all_installed <packages>; whether every package a feature group brings
+# is there already. AUR packages live in the same local db, so pacman answers for
+# them too
+feature_all_installed() {
+    local p
+    [[ -n $1 ]] || return 1
+    for p in $1; do
+        caelestia_pkg_installed "$p" || return 1
+    done
+    return 0
+}
+
 in_list() { [[ ,$2, == *",$1,"* ]]; }
 
 # What every choice starts out as, where no flag has settled it. The window opens on these, the
@@ -438,16 +509,18 @@ choice_rows() {
     case "$1" in
         addons)
             for e in "${ADDONS[@]}"; do
-                on=0
+                on=0 installed=0
                 addon_wanted "$e" && on=1
-                printf 'addons\t%s\t%s\t%s\t%s\t0\t0\t0\t\t\n' "$e" "$(addon_label "$e")" "$(addon_summary "$e")" "$on"
+                addon_installed "$e" && installed=1
+                printf 'addons\t%s\t%s\t%s\t%s\t%s\t0\t0\t\t\n' "$e" "$(addon_label "$e")" "$(addon_summary "$e")" "$on" "$installed"
             done
             ;;
         features)
-            while IFS=$'\t' read -r name label summary _; do
-                on=0
+            while IFS=$'\t' read -r name label summary pkgs; do
+                on=0 installed=0
                 in_list "$name" "$FEATURES" && on=1
-                printf 'features\t%s\t%s\t%s\t%s\t0\t0\t0\t\t\n' "$name" "$label" "$summary" "$on"
+                feature_all_installed "$pkgs" && installed=1
+                printf 'features\t%s\t%s\t%s\t%s\t%s\t0\t0\t\t\n' "$name" "$label" "$summary" "$on" "$installed"
             done < <("$SRC/install-deps.sh" --list-features)
             ;;
         apps)
@@ -458,6 +531,8 @@ choice_rows() {
                 on=0 installed=0 with=0 auto=0
                 [[ $wanted == *" $name "* ]] && on=1
                 app_installed "$name" && installed=1
+                # what is there already answers its key today, so it starts picked
+                [[ $installed == 1 ]] && on=1
                 app_with_dots "$name" && with=1
                 ! $APPS_NAMED && app_suggested "$name" && auto=1
                 printf 'apps\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t\n' "$name" "$(app_field "$name" 2)" "$(app_field "$name" 3)" \
@@ -466,10 +541,11 @@ choice_rows() {
             ;;
         components)
             for e in "${OPTIONAL_COMPONENTS[@]+"${OPTIONAL_COMPONENTS[@]}"}"; do
-                name=${e%%|*} on=0
+                name=${e%%|*} on=0 installed=0
                 { in_list "$name" "$COMPONENTS" || [[ $COMPONENTS == all ]]; } && on=1
-                printf 'components\t%s\t%s\t%s\t%s\t0\t0\t0\t\t\n' "$name" "$(component_label "$name")" \
-                    "$(component_summary "$name" "${e#*|}")" "$on"
+                component_installed "$name" && installed=1
+                printf 'components\t%s\t%s\t%s\t%s\t%s\t0\t0\t\t\n' "$name" "$(component_label "$name")" \
+                    "$(component_summary "$name" "${e#*|}")" "$on" "$installed"
             done
             ;;
     esac
@@ -500,7 +576,11 @@ ask_step() {
     while IFS=$'\037' read -r _ id label sum is inst with auto _ _; do
         ids+=("$id") labels+=("$label") sums+=("$sum")
         if [[ $inst == 1 ]]; then
-            fixed+=("already installed") is=1
+            # there already, but still a choice: keeping it picked keeps it, and
+            # picking something else in its place is what makes the install swap it
+            is=1
+            sums[-1]+=" (installed)"
+            fixed+=("")
         elif [[ $with == 1 ]] && addon_wanted keybinds; then
             fixed+=("comes with the dotfiles") is=1
         else

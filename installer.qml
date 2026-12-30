@@ -207,9 +207,12 @@ ShellRoot {
     }
 
     // a required piece has no switch at all: it is not a choice, and the
-    // install says so when it reaches it
+    // install says so when it reaches it. What comes with the dotfiles is the
+    // same, except where a category makes it a pick: one answer has to stay
+    // switchable there, or another pick could never put it back. An installed
+    // app is a choice like any other now -- kept, or replaced by another pick
     function locked(c): bool {
-        return c.required === true || root.settled(c);
+        return c.required === true || root.settled(c) && (c.category ?? "") === "";
     }
 
     function isOn(c): bool {
@@ -232,7 +235,7 @@ ShellRoot {
         if (c.required)
             return c.why ?? c.sub;
         if (c.installed)
-            return "Already installed";
+            return "Installed";
         if (root.settled(c))
             return "Comes with the dotfiles";
         return c.sub;
@@ -577,8 +580,9 @@ ShellRoot {
 
                         // a required piece is not a choice, so it gets no switch at
                         // all: a disabled one still reads as something you could
-                        // have had, which is the wrong thing to say. An app that is
-                        // already there has nothing left to switch either
+                        // have had, which is the wrong thing to say. An installed
+                        // app is a choice like any other: the row above says it is
+                        // there, and the switch says whether to keep it
                         Icon {
                             id: sw
 
