@@ -22,6 +22,10 @@
 #   ./install.sh --list-addons          # what the add-ons are, one per line
 #   ./install.sh --apps foot,firefox    # also install these apps ('all', or '' for none)
 #   ./install.sh --list-apps            # what the apps are, one per line
+#   ./install.sh --app-picks browser:firefox,terminal:foot
+#                                       # the app to answer each key's kind, one pick a category:
+#                                       # an app or an installed alternate (a browser already there),
+#                                       # or portals:gtk / portals:wormhole for the desktop portals
 #   ./install.sh --shell-dir DIR        # where the shell checkout is (default ~/novae)
 #   ./install.sh --components zen,obsidian  # optional dotfiles components ('all', or '' for none)
 #   ./install.sh --features ocr,fonts   # only these optional dependency groups ('all' for every one)
@@ -253,6 +257,15 @@ WANTED_APPS=()
 # whether --apps was given, even empty, so nothing asks or decides over it
 APPS_NAMED=false
 
+# The app picked to answer each key's kind: terminal, browser, editor, fileExplorer,
+# audioSettings -- one a category -- and the desktop portals' backend, gtk or
+# wormhole, under "portals". The window's radio groups hand their picks back as
+# --app-picks, which lands here. A pick may name an installed alternate (kitty,
+# brave...) that --apps does not know, which is why this is a flag of its own.
+declare -A APP_PICKS=()
+# whether --app-picks was given, even empty
+APP_PICKS_SET=false
+
 apps_set() {
     local name
     APPS_NAMED=true
@@ -265,6 +278,60 @@ apps_set() {
         app_field "$name" 1 >/dev/null || { echo "Unknown app: $name (try --list-apps)" >&2; exit 2; }
         WANTED_APPS+=("$name")
     done
+}
+
+app_picks_set() {
+    local entry cat name
+    APP_PICKS_SET=true
+    APP_PICKS=()
+    for entry in ${1//,/ }; do
+        [[ $entry == *:* ]] || { echo "Bad --app-picks entry: $entry (want category:name)" >&2; exit 2; }
+        cat=${entry%%:*}
+        name=${entry#*:}
+        app_pick_known "$cat" "$name" || exit 2
+        # a later entry for the same category wins, like the window's radio does
+        APP_PICKS[$cat]=$name
+    done
+}
+
+# -- app_pick_known <category> <name>; whether name can be picked for the category:
+# an app that answers it, one of the alternates KEY_APPS lists for it, or for the
+# portals one of the two backends there are
+app_pick_known() {
+    local cat=$1 name=$2 a alternates
+    if [[ $cat == portals ]]; then
+        case "$name" in
+            gtk | wormhole) return 0 ;;
+            *) echo "The portals pick is gtk or wormhole, not: $name" >&2; return 1 ;;
+        esac
+    fi
+    for a in "${APPS[@]}"; do
+        [[ ${a%%|*} != "$name" ]] && continue
+        if [[ $(app_field "$name" 4) == "$cat" ]]; then
+            return 0
+        fi
+        echo "$name answers the $(app_field "$name" 4) key, not $cat" >&2
+        return 1
+    done
+    if alternates=$(key_apps_alternates "$cat"); then
+        if [[ " $alternates " == *" $name "* ]]; then
+            return 0
+        fi
+        echo "$name cannot be picked for $cat (an app that answers it, or: $alternates)" >&2
+        return 1
+    fi
+    echo "Unknown category: $cat (terminal, browser, editor, fileExplorer, audioSettings, portals)" >&2
+    return 1
+}
+
+# -- key_apps_alternates <category>; the other apps a key can open, or nothing when
+# there is no such key. KEY_APPS lists them best first
+key_apps_alternates() {
+    local k
+    for k in "${KEY_APPS[@]}"; do
+        [[ ${k%%|*} == "$1" ]] && { printf '%s' "${k#*|}"; return 0; }
+    done
+    return 1
 }
 
 # --- What is asked ---
@@ -1116,6 +1183,10 @@ while [[ $# -gt 0 ]]; do
             [[ $# -ge 2 ]] || { echo "--apps needs a value, e.g. 'foot,firefox' (try --list-apps)" >&2; exit 2; }
             apps_set "$2"; shift 2 ;;
         --apps=*) apps_set "${1#*=}"; shift ;;
+        --app-picks)
+            [[ $# -ge 2 ]] || { echo "--app-picks needs a value, e.g. 'browser:firefox,portals:gtk'" >&2; exit 2; }
+            app_picks_set "$2"; shift 2 ;;
+        --app-picks=*) app_picks_set "${1#*=}"; shift ;;
         --list-apps) LIST=apps; shift ;;
         --components)
             [[ $# -ge 2 ]] || { echo "--components needs a value, e.g. 'zen,obsidian' ('' for none)" >&2; exit 2; }
@@ -1603,6 +1674,13 @@ if can_ask; then
     echo "Add-ons:    ${WANTED[*]:-none}"
     $INSTALL_DEPS && echo "Features:   ${FEATURES:-none}"
     echo "Apps:       ${WANTED_APPS[*]:-none}"
+    if $APP_PICKS_SET; then
+        PICKS_SUM=""
+        for k in terminal browser editor fileExplorer audioSettings portals; do
+            [[ -n ${APP_PICKS[$k]:-} ]] && PICKS_SUM+="${PICKS_SUM:+, }$k: ${APP_PICKS[$k]}"
+        done
+        echo "Picks:      ${PICKS_SUM:-none}"
+    fi
     addon_wanted keybinds && echo "Components: ${COMPONENTS:-none}"
     echo
     if $INSTALL_DEPS; then
