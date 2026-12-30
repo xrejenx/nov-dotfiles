@@ -80,6 +80,16 @@ ShellRoot {
             "gnome-text-editor": "edit_note"
         })
 
+    // what a category is called over its group: the keys each pick answers
+    readonly property var categoryNames: ({
+            "terminal": "Terminal",
+            "browser": "Browser",
+            "editor": "Editor",
+            "fileExplorer": "File manager",
+            "audioSettings": "Volume control",
+            "portals": "Desktop portals"
+        })
+
     readonly property var componentIcons: ({
             "vscodium": "code",
             "vscode": "code_blocks",
@@ -135,7 +145,7 @@ ShellRoot {
     // what the sky draws: one body per switch, in the same order, so orbit 0 is
     // the top row. It is the same state read a second way, not a copy of it
     readonly property var allChoices: root.choices.concat(root.beltChoices)
-    readonly property int maxListHeight: Math.max(root.listHeight(root.choices.length), root.listHeight(root.featureChoices.length), root.listHeight(root.appChoices.length), root.listHeight(root.componentChoices.length))
+    readonly property int maxListHeight: Math.max(root.listHeight(root.choices), root.listHeight(root.featureChoices), root.listHeight(root.appChoices), root.listHeight(root.componentChoices))
     readonly property var bodies: root.choices.map(c => ({
                 "label": c.label,
                 "sub": root.subOf(c),
@@ -177,9 +187,18 @@ ShellRoot {
     readonly property int rowGap: Theme.dp(3)
 
     // the window is one size, so the shorter step is padded out to the taller
-    // one rather than the whole thing resizing underneath the pointer
-    function listHeight(n: int): int {
-        return n <= 0 ? 0 : n * root.rowHeight + (n - 1) * root.rowGap;
+    // one rather than the whole thing resizing underneath the pointer. A group
+    // that has a name earns a heading above its first row
+    function listHeight(list): int {
+        let h = 0, prev = "\u0000";
+        for (const c of list) {
+            const cat = c.category ?? "";
+            if (cat !== "" && cat !== prev)
+                h += Theme.dp(20) + root.rowGap;
+            h += root.rowHeight + root.rowGap;
+            prev = cat;
+        }
+        return h > 0 ? h - root.rowGap : 0;
     }
 
     function goTo(next: int): void {
@@ -225,6 +244,16 @@ ShellRoot {
     function toggle(c): void {
         if (root.locked(c))
             return;
+        // one pick a category: the clicked row takes it, the others in its
+        // category give it up, and there is no picking none
+        if ((c.category ?? "") !== "") {
+            const next = {};
+            for (const s of root.offered)
+                if (s.step === c.step && s.category === c.category)
+                    next[s.step + "/" + s.id] = s.id === c.id;
+            root.picks = Object.assign({}, root.picks, next);
+            return;
+        }
         root.picks = Object.assign({}, root.picks, {
             [c.step + "/" + c.id]: !root.isOn(c)
         });
@@ -236,7 +265,7 @@ ShellRoot {
         if (c.required)
             return c.why ?? c.sub;
         if (c.installed)
-            return "Installed";
+            return c.kind === "alternate" ? c.sub : "Installed";
         if (root.settled(c))
             return "Comes with the dotfiles";
         return c.sub;
@@ -505,12 +534,20 @@ ShellRoot {
                 Repeater {
                     model: root.stepChoices
 
-                    Rectangle {
+                    Item {
                         id: row
 
                         required property var modelData
                         required property int index
                         readonly property bool locked: root.locked(modelData)
+                        // one pick a category: its rows read as one group, the
+                        // category's name over the first of them, and the answer
+                        // drawn as a radio dot rather than a switch
+                        readonly property string category: row.modelData.category ?? ""
+                        readonly property bool radio: row.category !== ""
+                        readonly property bool firstOfGroup: row.index === 0 || (root.stepChoices[row.index - 1].category ?? "") !== row.category
+                        readonly property bool lastOfGroup: row.index === root.stepChoices.length - 1 || (root.stepChoices[row.index + 1].category ?? "") !== row.category
+                        readonly property bool headed: row.radio && row.firstOfGroup
                         // its place in the sky, which both steps share
                         readonly property int at: root.stepFrom + row.index
 
@@ -518,13 +555,34 @@ ShellRoot {
                         readonly property int round: Theme.dp(20)
 
                         width: parent.width
+                        height: (row.headed ? Theme.dp(20) + root.rowGap : 0) + root.rowHeight
+
+                        Text {
+                            visible: row.headed
+                            anchors.left: parent.left
+                            anchors.leftMargin: Theme.dp(12)
+                            anchors.top: parent.top
+                            anchors.topMargin: Theme.dp(2)
+                            text: root.categoryNames[row.category] ?? row.category
+                            color: Theme.subtextDim
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fontBodySm
+                            font.variableAxes: Theme.axes(Theme.fontBodySm, 500, 0)
+                        }
+
+                        Rectangle {
+                        id: rowRect
+
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
                         height: root.rowHeight
                         // only the group's outer corners are rounded: every row
                         // taking all four made the strip read as loose tiles
-                        topLeftRadius: index === 0 ? round : tight
-                        topRightRadius: index === 0 ? round : tight
-                        bottomLeftRadius: index === root.stepChoices.length - 1 ? round : tight
-                        bottomRightRadius: index === root.stepChoices.length - 1 ? round : tight
+                        topLeftRadius: row.firstOfGroup ? row.round : row.tight
+                        topRightRadius: row.firstOfGroup ? row.round : row.tight
+                        bottomLeftRadius: row.lastOfGroup ? row.round : row.tight
+                        bottomRightRadius: row.lastOfGroup ? row.round : row.tight
                         color: root.focused === row.at ? Theme.bgHigh : Theme.bgTile
                         opacity: 1
 
@@ -563,11 +621,22 @@ ShellRoot {
                             border.color: Theme.alpha(Theme.outline, 0.9)
 
                             Icon {
+                                visible: !row.radio
                                 anchors.centerIn: parent
                                 name: row.modelData.icon
                                 size: Theme.dp(17)
                                 fill: rowIcon.on ? 1 : 0
                                 color: rowIcon.on ? Theme.onAccent : Theme.subtextDim
+                            }
+
+                            // a radio's answer is a dot in the circle, not a glyph
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: Theme.dp(10)
+                                height: width
+                                radius: width / 2
+                                color: Theme.onAccent
+                                visible: row.radio && rowIcon.on
                             }
                         }
 
@@ -620,9 +689,10 @@ ShellRoot {
                             anchors.right: parent.right
                             anchors.rightMargin: Theme.dp(16)
                             anchors.verticalCenter: parent.verticalCenter
-                            visible: !row.locked
+                            visible: !row.locked && !row.radio
                             checked: root.isOn(row.modelData)
                             onToggled: root.toggle(row.modelData)
+                        }
                         }
                     }
                 }

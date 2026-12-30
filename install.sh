@@ -375,6 +375,38 @@ key_apps_alternates() {
     return 1
 }
 
+# -- app_choice_row <name> <key> <kind> <wanted>; one choice row for an app or an
+# installed alternate. What is there answers its key today, so it starts picked, and
+# a pick that names it is the answer whatever is there
+app_choice_row() {
+    local name=$1 key=$2 kind=$3 wanted=" $4 " on=0 installed=0 with=0 auto=0 pick=""
+    [[ $wanted == *" $name "* ]] && on=1
+    app_installed "$name" && installed=1
+    [[ $installed == 1 ]] && on=1
+    [[ -n $key ]] && pick=${APP_PICKS[$key]:-}
+    if [[ -n $pick ]]; then
+        if [[ $name == "$pick" ]]; then
+            on=1
+        else
+            on=0
+        fi
+    elif [[ $kind == alternate ]]; then
+        [[ $(key_app_found "$key") == "$name" ]] && on=1
+    fi
+    if [[ $kind == alternate ]]; then
+        printf 'apps\t%s\t%s\t%s\t%s\t1\t0\t0\t%s\t%s\n' "$name" "$(alternate_label "$name")" \
+            "Installed already; picking it opens its key on this instead" "$on" "$key" "alternate"
+        return 0
+    fi
+    # a pick has said which one answers the key, so nothing there is a suggestion
+    if [[ -z $pick ]]; then
+        app_with_dots "$name" && with=1
+        ! $APPS_NAMED && app_suggested "$name" && auto=1
+    fi
+    printf 'apps\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t\n' "$name" "$(app_field "$name" 2)" "$(app_field "$name" 3)" \
+        "$on" "$installed" "$with" "$auto" "$key"
+}
+
 # -- alternate_label <command>; the name to put on an installed alternate's row
 alternate_label() {
     case "$1" in
@@ -556,17 +588,23 @@ settle_defaults() {
 # one is a switch on its own. "kind" marks a row that is not an installable choice, like an
 # installed alternate the keys could open instead.
 choice_rows() {
-    local e name label summary on installed with auto wanted key found cat
+    local e a name label summary on installed with auto wanted key pick cat
     case "$1" in
         addons)
+            pick=${APP_PICKS[portals]:-}
             for e in "${ADDONS[@]}"; do
                 on=0 installed=0 cat=""
                 addon_wanted "$e" && on=1
                 addon_installed "$e" && installed=1
-                # the portals pair: Wormhole, and the stock backend it can replace
+                # the portals pair: Wormhole, and the stock backend it can replace.
+                # A pick says which one answers, whatever is wanted or configured
                 if [[ $e == wormhole ]]; then
                     cat=portals
-                    if addon_wanted wormhole || wormhole_configured; then
+                    if [[ $pick == wormhole ]]; then
+                        on=1
+                    elif [[ $pick == gtk ]]; then
+                        on=0
+                    elif addon_wanted wormhole || wormhole_configured; then
                         on=1
                     fi
                 fi
@@ -575,7 +613,11 @@ choice_rows() {
             # the stock portal, named by the toolkit it is built with. Not an add-on:
             # the Hyprland member installs it, and --with all picks neither side of the pair
             on=1 installed=0
-            if addon_wanted wormhole || wormhole_configured; then
+            if [[ $pick == gtk ]]; then
+                on=1
+            elif [[ $pick == wormhole ]]; then
+                on=0
+            elif addon_wanted wormhole || wormhole_configured; then
                 on=0
             fi
             caelestia_pkg_installed xdg-desktop-portal-gtk && installed=1
@@ -591,34 +633,27 @@ choice_rows() {
             done < <("$SRC/install-deps.sh" --list-features)
             ;;
         apps)
-            wanted=" ${WANTED_APPS[*]+"${WANTED_APPS[*]}"} "
-            for e in "${APPS[@]}"; do
-                name=${e%%|*}
-                app_offered "$name" || continue
-                on=0 installed=0 with=0 auto=0
-                [[ $wanted == *" $name "* ]] && on=1
-                app_installed "$name" && installed=1
-                # what is there already answers its key today, so it starts picked
-                [[ $installed == 1 ]] && on=1
-                app_with_dots "$name" && with=1
-                ! $APPS_NAMED && app_suggested "$name" && auto=1
-                printf 'apps\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t\n' "$name" "$(app_field "$name" 2)" "$(app_field "$name" 3)" \
-                    "$on" "$installed" "$with" "$auto" "$(app_field "$name" 4)"
-            done
-            # the installed alternates: apps that already answer a key, which --apps cannot
-            # offer since they are on the machine already. The one that answers it today --
-            # key_app_found's first, when that is not an app with a row -- starts picked
+            wanted="${WANTED_APPS[*]+"${WANTED_APPS[*]}"}"
+            # a category's rows together -- its apps, then its installed alternates --
+            # so the page reads as the groups the window draws, and then the apps no
+            # key answers
             for e in "${KEY_APPS[@]}"; do
                 key=${e%%|*}
-                found=$(key_app_found "$key")
+                for a in "${APPS[@]}"; do
+                    name=${a%%|*}
+                    app_offered "$name" || continue
+                    [[ $(app_field "$name" 4) == "$key" ]] && app_choice_row "$name" "$key" "" "$wanted"
+                done
                 for name in ${e#*|}; do
                     app_field "$name" 1 >/dev/null && continue
                     app_runs "$name" || continue
-                    on=0
-                    [[ $found == "$name" ]] && on=1
-                    printf 'apps\t%s\t%s\t%s\t%s\t1\t0\t0\t%s\t%s\n' "$name" "$(alternate_label "$name")" \
-                        "Installed already; picking it opens its key on this instead" "$on" "$key" "alternate"
+                    app_choice_row "$name" "$key" alternate "$wanted"
                 done
+            done
+            for a in "${APPS[@]}"; do
+                name=${a%%|*}
+                app_offered "$name" || continue
+                [[ -z $(app_field "$name" 4) ]] && app_choice_row "$name" "" "" "$wanted"
             done
             ;;
         components)
