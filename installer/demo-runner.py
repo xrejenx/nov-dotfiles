@@ -248,8 +248,10 @@ def main():
         if r == "--apps" and i + 1 < len(rest):
             apps += [n for n in rest[i + 1].split(",") if n]
     # one pick a category: the window's radio groups. The picked apps join the
-    # apps phase, and the portals pair says which backend -- a wormhole pick runs
-    # the add-on, a GTK pick leaves the stock dialogs as they are
+    # apps phase, and the portals pair says which backend: a wormhole pick plays
+    # the add-on; a GTK pick plays nothing here -- the stock dialogs are what is
+    # already on the machine (the real install puts them back where Wormhole
+    # answers, by hand of wormhole-portal.sh --disable)
     picks = []
     for i, r in enumerate(rest):
         if r == "--app-picks" and i + 1 < len(rest):

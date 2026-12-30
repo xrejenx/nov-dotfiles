@@ -100,11 +100,12 @@ sddm_theme() {
 }
 
 # Whether Wormhole is there, the way wormhole-portal.sh sees it, without needing its
-# script: the binary, and the portal file it registers with xdg-desktop-portal
+# script: the binary (its install puts one in ~/.local/bin, which need not be on the
+# PATH this install runs with), and the portal file it registers with xdg-desktop-portal
 wormhole_installed() {
     local d
-    command -v wormhole >/dev/null || return 1
-    for d in "${XDG_DATA_HOME:-$HOME/.local/share}" /usr/local/share /usr/share; do
+    [[ -x $HOME/.local/bin/wormhole ]] || command -v wormhole >/dev/null || return 1
+    for d in "$HOME/.local/share" "${XDG_DATA_HOME:-$HOME/.local/share}" /usr/local/share /usr/share; do
         [[ -f $d/xdg-desktop-portal/portals/wormhole.portal ]] && return 0
     done
     return 1
@@ -2059,9 +2060,15 @@ if [[ ${APP_PICKS[portals]:-} == gtk ]] && wormhole_installed && wormhole_config
     fi
     if [[ -f $p_script ]]; then
         echo "==> Putting the stock GTK portal back, since your pick says GTK"
-        bash "$p_script" --disable || echo "WARNING: Wormhole still answers the portals; ~/.config/xdg-desktop-portal/portals.conf says which"
+        bash "$p_script" --disable || echo "WARNING: the disable did not finish; what it printed says where it stopped."
     else
         echo "WARNING: wormhole-portal.sh was not found, so the GTK pick could not put the stock portal back by itself."
+    fi
+    # its script leaves a portals.conf alone that it did not write (a hand edit that
+    # names Wormhole carries none of its marks, and --disable says nothing and exits
+    # well), so ask the conf again rather than trusting the exit
+    if wormhole_configured; then
+        echo "WARNING: the desktop portals still answer Wormhole. ~/.config/xdg-desktop-portal/portals.conf was not written by its install; say GTK there by hand."
     fi
 fi
 
