@@ -458,6 +458,59 @@ app_picks_apply() {
     return 0
 }
 
+# -- category_apps <key>; every app and alternate that could answer it, the apps
+# install.sh offers first, then the alternates KEY_APPS lists
+category_apps() {
+    local k a
+    for k in "${KEY_APPS[@]}"; do
+        [[ ${k%%|*} == "$1" ]] || continue
+        for a in "${APPS[@]}"; do
+            [[ $(app_field "${a%%|*}" 4) == "$1" ]] && printf '%s ' "${a%%|*}"
+        done
+        printf '%s' "${k#*|}"
+        return 0
+    done
+}
+
+# What a pick replaces, on Arch: the other installed apps in its category, by the
+# package names they are installed under -- the names the apps themselves carry,
+# and for the alternates whatever package owns the file their command runs, so a
+# binary built by hand is left alone. The exact-name check keeps a provider from
+# being taken (pacman -Q answers for what a package provides), -Rns still refuses
+# a package something else needs, and nothing is touched off Arch, where the same
+# app can arrive under other names. No pick, no replacement: what is there stays
+APP_REMOVALS=()
+app_removals_plan() {
+    local cat name other pkg bin
+    APP_REMOVALS=()
+    [[ $(caelestia_distro) == arch ]] || return 0
+    for cat in "${!APP_PICKS[@]}"; do
+        [[ $cat == portals ]] && continue
+        name=${APP_PICKS[$cat]}
+        for other in $(category_apps "$cat"); do
+            [[ $other == "$name" ]] && continue
+            app_installed "$other" || continue
+            if app_field "$other" 1 >/dev/null; then
+                for pkg in "$(app_field "$other" 5)" "$(app_field "$other" 6)"; do
+                    [[ -n $pkg ]] && caelestia_pkg_installed_exact "$pkg" && app_removals_add "$pkg"
+                done
+            elif bin=$(command -v "$other"); then
+                pkg=$(pacman -Qoq "$bin" 2>/dev/null || true)
+                [[ -n $pkg ]] && caelestia_pkg_installed_exact "$pkg" && app_removals_add "$pkg"
+            fi
+        done
+    done
+    return 0
+}
+
+app_removals_add() {
+    local e
+    for e in "${APP_REMOVALS[@]+"${APP_REMOVALS[@]}"}"; do
+        [[ $e == "$1" ]] && return 0
+    done
+    APP_REMOVALS+=("$1")
+}
+
 # --- What is asked ---
 # The one list of choices, for the window (--list-choices) and the terminal (ask_step) alike.
 
@@ -1827,8 +1880,10 @@ fi
 
 # the picks are the window's radio groups and --app-picks, so they settle after
 # everything else and win: a picked app joins the wanted apps, and the portals
-# pick runs the Wormhole add-on or drops it
+# pick runs the Wormhole add-on or drops it. What a pick replaces is planned
+# here too, so the summary can say it before anything goes
 app_picks_apply
+app_removals_plan
 
 # --- What is in the way ---
 # polkit allows one authentication agent per session, so whichever registers first is the one that
@@ -1953,6 +2008,7 @@ if can_ask; then
         done
         echo "Picks:      ${PICKS_SUM:-none}"
     fi
+    (( ${#APP_REMOVALS[@]} )) && echo "Taken out by the picks: ${APP_REMOVALS[*]}"
     addon_wanted keybinds && echo "Components: ${COMPONENTS:-none}"
     echo
     if $INSTALL_DEPS; then
@@ -1982,6 +2038,30 @@ if (( ${#CONFLICTS[@]} )); then
         sudo dnf remove -y "${CONFLICTS[@]}"
     else
         sudo pacman -Rns --noconfirm "${CONFLICTS[@]}"
+    fi
+fi
+
+# --- What the picks replace ---
+# The apps a pick sends away come out beside the conflicts: the same sudo the rest
+# of the install runs on, the same pacman that refuses a package something else
+# needs, and a warning rather than a stop when one will not go. The GTK pick is
+# the same story for the portals: Wormhole's own script puts the settings it found
+# back (it kept them when it took over)
+if (( ${#APP_REMOVALS[@]} )); then
+    echo "==> Replacing ${APP_REMOVALS[*]} with your picks"
+    sudo pacman -Rns --noconfirm "${APP_REMOVALS[@]}" || echo "WARNING: ${APP_REMOVALS[*]} stayed; pacman says why above"
+fi
+if [[ ${APP_PICKS[portals]:-} == gtk ]] && wormhole_installed && wormhole_configured; then
+    p_script="$SHELL_DIR/assets/wormhole-portal.sh"
+    if [[ ! -f $p_script ]]; then
+        fetch_plugins
+        p_script="$PLUGINS_DIR/plugins/wormhole/wormhole-portal.sh"
+    fi
+    if [[ -f $p_script ]]; then
+        echo "==> Putting the stock GTK portal back, since your pick says GTK"
+        bash "$p_script" --disable || echo "WARNING: Wormhole still answers the portals; ~/.config/xdg-desktop-portal/portals.conf says which"
+    else
+        echo "WARNING: wormhole-portal.sh was not found, so the GTK pick could not put the stock portal back by itself."
     fi
 fi
 
