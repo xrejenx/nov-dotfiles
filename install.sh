@@ -375,6 +375,57 @@ key_apps_alternates() {
     return 1
 }
 
+# -- alternate_label <command>; the name to put on an installed alternate's row
+alternate_label() {
+    case "$1" in
+        kitty) echo "Kitty" ;;
+        alacritty) echo "Alacritty" ;;
+        wezterm) echo "WezTerm" ;;
+        ghostty) echo "Ghostty" ;;
+        konsole) echo "Konsole" ;;
+        gnome-terminal) echo "GNOME Terminal" ;;
+        ptyxis) echo "Ptyxis" ;;
+        xfce4-terminal) echo "Xfce Terminal" ;;
+        chromium) echo "Chromium" ;;
+        google-chrome-stable) echo "Google Chrome" ;;
+        brave) echo "Brave" ;;
+        librewolf) echo "LibreWolf" ;;
+        vivaldi) echo "Vivaldi" ;;
+        epiphany) echo "GNOME Web" ;;
+        zeditor) echo "Zeditor" ;;
+        kate) echo "Kate" ;;
+        mousepad) echo "Mousepad" ;;
+        thunar) echo "Thunar" ;;
+        dolphin) echo "Dolphin" ;;
+        nautilus) echo "Nautilus" ;;
+        nemo) echo "Nemo" ;;
+        pcmanfm-qt) echo "PCManFM-Qt" ;;
+        pcmanfm) echo "PCManFM" ;;
+        pavucontrol) echo "Pavucontrol" ;;
+        *) echo "$1" ;;
+    esac
+}
+
+# What the picks do, once every choice is in: a picked app joins the wanted apps,
+# so it is installed when it is not there already, and the portals pick runs the
+# Wormhole add-on or drops it. A pick wins over a flag: the radio is the answer
+app_picks_apply() {
+    local cat name
+    for cat in "${!APP_PICKS[@]}"; do
+        name=${APP_PICKS[$cat]}
+        if [[ $cat == portals ]]; then
+            if [[ $name == wormhole ]]; then
+                addon_wanted wormhole || WANTED+=(wormhole)
+            else
+                wanted_drop wormhole
+            fi
+        elif app_field "$name" 1 >/dev/null && app_offered "$name" && ! app_installed "$name"; then
+            [[ " ${WANTED_APPS[*]+"${WANTED_APPS[*]}"} " == *" $name "* ]] || WANTED_APPS+=("$name")
+        fi
+    done
+    return 0
+}
+
 # --- What is asked ---
 # The one list of choices, for the window (--list-choices) and the terminal (ask_step) alike.
 
@@ -505,15 +556,31 @@ settle_defaults() {
 # one is a switch on its own. "kind" marks a row that is not an installable choice, like an
 # installed alternate the keys could open instead.
 choice_rows() {
-    local e name label summary on installed with auto wanted
+    local e name label summary on installed with auto wanted key found cat
     case "$1" in
         addons)
             for e in "${ADDONS[@]}"; do
-                on=0 installed=0
+                on=0 installed=0 cat=""
                 addon_wanted "$e" && on=1
                 addon_installed "$e" && installed=1
-                printf 'addons\t%s\t%s\t%s\t%s\t%s\t0\t0\t\t\n' "$e" "$(addon_label "$e")" "$(addon_summary "$e")" "$on" "$installed"
+                # the portals pair: Wormhole, and the stock backend it can replace
+                if [[ $e == wormhole ]]; then
+                    cat=portals
+                    if addon_wanted wormhole || wormhole_configured; then
+                        on=1
+                    fi
+                fi
+                printf 'addons\t%s\t%s\t%s\t%s\t%s\t0\t0\t%s\t\n' "$e" "$(addon_label "$e")" "$(addon_summary "$e")" "$on" "$installed" "$cat"
             done
+            # the stock portal, named by the toolkit it is built with. Not an add-on:
+            # the Hyprland member installs it, and --with all picks neither side of the pair
+            on=1 installed=0
+            if addon_wanted wormhole || wormhole_configured; then
+                on=0
+            fi
+            caelestia_pkg_installed xdg-desktop-portal-gtk && installed=1
+            printf 'addons\t%s\t%s\t%s\t%s\t%s\t0\t0\t%s\t\n' "portal-gtk" "GTK" \
+                "The stock xdg-desktop-portal-gtk dialogs: file pickers, app choosers, permissions" "$on" "$installed" "portals"
             ;;
         features)
             while IFS=$'\t' read -r name label summary pkgs; do
@@ -537,6 +604,21 @@ choice_rows() {
                 ! $APPS_NAMED && app_suggested "$name" && auto=1
                 printf 'apps\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t\n' "$name" "$(app_field "$name" 2)" "$(app_field "$name" 3)" \
                     "$on" "$installed" "$with" "$auto" "$(app_field "$name" 4)"
+            done
+            # the installed alternates: apps that already answer a key, which --apps cannot
+            # offer since they are on the machine already. The one that answers it today --
+            # key_app_found's first, when that is not an app with a row -- starts picked
+            for e in "${KEY_APPS[@]}"; do
+                key=${e%%|*}
+                found=$(key_app_found "$key")
+                for name in ${e#*|}; do
+                    app_field "$name" 1 >/dev/null && continue
+                    app_runs "$name" || continue
+                    on=0
+                    [[ $found == "$name" ]] && on=1
+                    printf 'apps\t%s\t%s\t%s\t%s\t1\t0\t0\t%s\t%s\n' "$name" "$(alternate_label "$name")" \
+                        "Installed already; picking it opens its key on this instead" "$on" "$key" "alternate"
+                done
             done
             ;;
         components)
@@ -1164,6 +1246,17 @@ addon_drop() {
         WANTED=("${keep[@]+"${keep[@]}"}")
     done
 }
+
+# -- wanted_drop <name>; take one add-on out of WANTED without saying the add-ons
+# were named, for when a pick, not a flag, settles it
+wanted_drop() {
+    local keep e
+    keep=()
+    for e in "${WANTED[@]+"${WANTED[@]}"}"; do
+        [[ $e == "$1" ]] || keep+=("$e")
+    done
+    WANTED=("${keep[@]+"${keep[@]}"}")
+}
 # "" lets the check below pick the window or the terminal
 WITH_GUI=""
 # everything but --gui/--terminal, handed to the window so it starts where you left off
@@ -1642,6 +1735,11 @@ elif $ASSUME_YES && [[ ${CYKLER_INSTALLER:-0} != 1 ]]; then
 elif ! $COMPONENTS_SET; then
     COMPONENTS=$(components_now)
 fi
+
+# the picks are the window's radio groups and --app-picks, so they settle after
+# everything else and win: a picked app joins the wanted apps, and the portals
+# pick runs the Wormhole add-on or drops it
+app_picks_apply
 
 # --- What is in the way ---
 # polkit allows one authentication agent per session, so whichever registers first is the one that

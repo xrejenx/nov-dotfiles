@@ -97,7 +97,8 @@ ShellRoot {
     readonly property var addonIcons: ({
             "login-screen": "login",
             "keybinds": "keyboard",
-            "wormhole": "hub"
+            "wormhole": "hub",
+            "portal-gtk": "window"
         })
 
     readonly property var featureIcons: ({
@@ -243,12 +244,30 @@ ShellRoot {
 
     // the switches as install.sh's own flags. They go after whatever the command
     // line said and settle all of it again, so the switches are what counts and
-    // anything else (--repo-only, --shell-dir and friends) rides along
+    // anything else (--repo-only, --shell-dir and friends) rides along. A row
+    // with a category is one pick of its group, so it does not travel with the
+    // switches: the picks go as --app-picks, which names them by their category
     function install(): void {
-        const on = list => list.filter(c => !root.locked(c) && root.isOn(c)).map(c => c.id).join(",");
-        const out = root.given.concat(["--without", "all", "--with", on(root.addons), "--features", on(root.featureChoices), "--apps", on(root.appChoices), "--components", root.dotsOn ? on(root.componentChoices) : ""]);
+        const plain = list => list.filter(c => !root.locked(c) && (c.category ?? "") === "").map(c => c.id).join(",");
+        const out = root.given.concat(["--without", "all", "--with", plain(root.addons), "--features", plain(root.featureChoices), "--apps", plain(root.appChoices), "--components", root.dotsOn ? plain(root.componentChoices) : "", "--app-picks", root.picked()]);
         out.push(root.ping ? "--ping" : "--no-ping");
         Install.start(out);
+    }
+
+    // one pick a category: "category:name" for the row that is on, apps first and
+    // then the portals pair on the add-ons step. The GTK row's id is portal-gtk,
+    // but the flag speaks gtk, so it is said the flag's way here. A radio group
+    // keeps one picked, but a switch in a category's place could leave none, and
+    // then whatever is installed answers its key instead
+    function picked(): string {
+        const out = [], seen = ({});
+        for (const c of root.appChoices.concat(root.addons)) {
+            if ((c.category ?? "") === "" || seen[c.category] || !root.isOn(c))
+                continue;
+            seen[c.category] = true;
+            out.push(c.category + ":" + (c.id === "portal-gtk" ? "gtk" : c.id));
+        }
+        return out.join(",");
     }
 
     // the shell starts the way the session would start it
