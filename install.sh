@@ -349,6 +349,13 @@ app_pick_known() {
     fi
     for a in "${APPS[@]}"; do
         [[ ${a%%|*} != "$name" ]] && continue
+        # the distro is not known while the flags are still being read (its
+        # helpers come with the shell checkout); the ask and apply steps both
+        # check this again once it is
+        if command -v caelestia_distro >/dev/null 2>&1 && ! app_offered "$name"; then
+            echo "$name is not packaged on this distro, so it cannot be picked" >&2
+            return 1
+        fi
         if [[ $(app_field "$name" 4) == "$cat" ]]; then
             return 0
         fi
@@ -357,7 +364,11 @@ app_pick_known() {
     done
     if alternates=$(key_apps_alternates "$cat"); then
         if [[ " $alternates " == *" $name "* ]]; then
-            return 0
+            if app_runs "$name"; then
+                return 0
+            fi
+            echo "$name is not installed, so there is nothing to keep for $cat; an app that answers it, or: $alternates" >&2
+            return 1
         fi
         echo "$name cannot be picked for $cat (an app that answers it, or: $alternates)" >&2
         return 1
@@ -376,23 +387,69 @@ key_apps_alternates() {
     return 1
 }
 
-# -- app_choice_row <name> <key> <kind> <wanted>; one choice row for an app or an
-# installed alternate. What is there answers its key today, so it starts picked, and
-# a pick that names it is the answer whatever is there
+# -- category_answer <key>; the one row that answers the key, one answer a
+# category and no more: the pick, else the app a flag named for it or that is
+# installed, else what the dotfiles bring for it, else what a keybind would
+# suggest, else the first alternate that runs. Nothing there can mean no answer,
+# and no row starts on
+category_answer() {
+    local key=$1 pick a name
+    pick=${APP_PICKS[$key]:-}
+    if [[ -n $pick ]]; then
+        printf '%s' "$pick"
+        return 0
+    fi
+    for a in "${APPS[@]}"; do
+        name=${a%%|*}
+        [[ $(app_field "$name" 4) == "$key" ]] || continue
+        app_offered "$name" || continue
+        if [[ " ${WANTED_APPS[*]+"${WANTED_APPS[*]}"} " == *" $name "* ]] || app_installed "$name"; then
+            printf '%s' "$name"
+            return 0
+        fi
+    done
+    if addon_wanted keybinds; then
+        for a in "${APPS[@]}"; do
+            name=${a%%|*}
+            [[ $(app_field "$name" 4) == "$key" ]] || continue
+            app_offered "$name" || continue
+            if app_with_dots "$name"; then
+                printf '%s' "$name"
+                return 0
+            fi
+        done
+    fi
+    if ! $APPS_NAMED; then
+        for a in "${APPS[@]}"; do
+            name=${a%%|*}
+            [[ $(app_field "$name" 4) == "$key" ]] || continue
+            app_offered "$name" || continue
+            if app_suggested "$name"; then
+                printf '%s' "$name"
+                return 0
+            fi
+        done
+    fi
+    printf '%s' "$(key_app_found "$key")"
+}
+
+# -- app_choice_row <name> <key> <kind> <wanted> <answer>; one choice row for an
+# app or an installed alternate. The answer is category_answer's say: its row
+# starts picked and the rest of its group do not, whatever else is on or there
 app_choice_row() {
-    local name=$1 key=$2 kind=$3 wanted=" $4 " on=0 installed=0 with=0 auto=0 pick=""
+    local name=$1 key=$2 kind=$3 wanted=" $4 " answer=$5 on=0 installed=0 with=0 auto=0 pick=""
     [[ $wanted == *" $name "* ]] && on=1
     app_installed "$name" && installed=1
     [[ $installed == 1 ]] && on=1
-    [[ -n $key ]] && pick=${APP_PICKS[$key]:-}
-    if [[ -n $pick ]]; then
-        if [[ $name == "$pick" ]]; then
-            on=1
-        else
-            on=0
+    if [[ -n $key ]]; then
+        pick=${APP_PICKS[$key]:-}
+        if [[ -n $pick || -n $answer ]]; then
+            if [[ $name == "${pick:-$answer}" ]]; then
+                on=1
+            else
+                on=0
+            fi
         fi
-    elif [[ $kind == alternate ]]; then
-        [[ $(key_app_found "$key") == "$name" ]] && on=1
     fi
     if [[ $kind == alternate ]]; then
         printf 'apps\t%s\t%s\t%s\t%s\t1\t0\t0\t%s\t%s\n' "$name" "$(alternate_label "$name")" \
@@ -443,7 +500,7 @@ alternate_label() {
 # so it is installed when it is not there already, and the portals pick runs the
 # Wormhole add-on or drops it. A pick wins over a flag: the radio is the answer
 app_picks_apply() {
-    local cat name
+    local cat name keep e
     for cat in "${!APP_PICKS[@]}"; do
         name=${APP_PICKS[$cat]}
         if [[ $cat == portals ]]; then
@@ -452,8 +509,18 @@ app_picks_apply() {
             else
                 wanted_drop wormhole
             fi
-        elif app_field "$name" 1 >/dev/null && app_offered "$name" && ! app_installed "$name"; then
-            [[ " ${WANTED_APPS[*]+"${WANTED_APPS[*]}"} " == *" $name "* ]] || WANTED_APPS+=("$name")
+        else
+            # the pick answers its key, so an app flagged for the same category
+            # that is not the pick is not wanted anymore -- --apps foot beside
+            # a kitty pick would otherwise go in one end and out the other
+            keep=()
+            for e in "${WANTED_APPS[@]+"${WANTED_APPS[@]}"}"; do
+                [[ $e != "$name" && $(app_field "$e" 4) == "$cat" ]] || keep+=("$e")
+            done
+            WANTED_APPS=("${keep[@]+"${keep[@]}"}")
+            if app_field "$name" 1 >/dev/null && app_offered "$name" && ! app_installed "$name"; then
+                [[ " ${WANTED_APPS[*]+"${WANTED_APPS[*]}"} " == *" $name "* ]] || WANTED_APPS+=("$name")
+            fi
         fi
     done
     return 0
@@ -490,6 +557,13 @@ app_removals_plan() {
         name=${APP_PICKS[$cat]}
         for other in $(category_apps "$cat"); do
             [[ $other == "$name" ]] && continue
+            # an app with a row of its own keeps what that row says, whatever
+            # KEY_APPS also lists it as for this key: gnome-text-editor is an
+            # editor alternate there, but its own row answers no key, so a pick
+            # that answers editor does not reach in and take it out
+            if app_field "$other" 1 >/dev/null && [[ $(app_field "$other" 4) != "$cat" ]]; then
+                continue
+            fi
             app_installed "$other" || continue
             if app_field "$other" 1 >/dev/null; then
                 for pkg in "$(app_field "$other" 5)" "$(app_field "$other" 6)"; do
@@ -642,7 +716,7 @@ settle_defaults() {
 # one is a switch on its own. "kind" marks a row that is not an installable choice, like an
 # installed alternate the keys could open instead.
 choice_rows() {
-    local e a name label summary on installed with auto wanted key pick cat
+    local e a name label summary on installed with auto wanted key pick cat ans
     case "$1" in
         addons)
             pick=${APP_PICKS[portals]:-}
@@ -690,24 +764,25 @@ choice_rows() {
             wanted="${WANTED_APPS[*]+"${WANTED_APPS[*]}"}"
             # a category's rows together -- its apps, then its installed alternates --
             # so the page reads as the groups the window draws, and then the apps no
-            # key answers
+            # key answers. One answer a category, and its row the lit one
             for e in "${KEY_APPS[@]}"; do
                 key=${e%%|*}
+                ans=$(category_answer "$key")
                 for a in "${APPS[@]}"; do
                     name=${a%%|*}
                     app_offered "$name" || continue
-                    [[ $(app_field "$name" 4) == "$key" ]] && app_choice_row "$name" "$key" "" "$wanted"
+                    [[ $(app_field "$name" 4) == "$key" ]] && app_choice_row "$name" "$key" "" "$wanted" "$ans"
                 done
                 for name in ${e#*|}; do
                     app_field "$name" 1 >/dev/null && continue
                     app_runs "$name" || continue
-                    app_choice_row "$name" "$key" alternate "$wanted"
+                    app_choice_row "$name" "$key" alternate "$wanted" "$ans"
                 done
             done
             for a in "${APPS[@]}"; do
                 name=${a%%|*}
                 app_offered "$name" || continue
-                [[ -z $(app_field "$name" 4) ]] && app_choice_row "$name" "" "" "$wanted"
+                [[ -z $(app_field "$name" 4) ]] && app_choice_row "$name" "" "" "$wanted" ""
             done
             ;;
         components)
@@ -763,10 +838,10 @@ ask_step() {
     while IFS=$'\037' read -r _ id label sum is inst with auto category kind; do
         ids+=("$id") labels+=("$label") sums+=("$sum") cats+=("$category")
         if [[ $inst == 1 ]]; then
-            # there already, but still a choice: keeping it picked keeps it, and
-            # picking something else in its place is what makes the install swap it
-            is=1
-            sums[-1]+=" (installed)"
+            # there already, but still a choice: the row's own on says whether it
+            # is the answer, so it is left as it came. An alternate's summary
+            # says installed already, so only the others take the note
+            [[ $kind != alternate ]] && sums[-1]+=" (installed)"
         elif [[ $with == 1 ]] && addon_wanted keybinds; then
             # comes with the dotfiles, and still a choice: a switch of its own
             # starts on, but a category's row starts off when the group already
@@ -774,8 +849,6 @@ ask_step() {
             # or the row's own on says it here
             sums[-1]+=" (comes with the dotfiles)"
             [[ -z $category ]] && is=1
-        else
-            [[ $auto == 1 ]] && addon_wanted keybinds && is=1
         fi
         on+=("$is")
     done < <(choice_rows "$step" | tr '\t' '\037')
@@ -843,12 +916,16 @@ joined() { local IFS=,; printf '%s' "$*"; }
 
 # -- app_picks_take <list>; note the categories' picks the terminal asked for, as
 # the category:name pairs ask_step leaves in PICKED_CATEGORY. The ids come from the
-# choice rows, so they are known good; a later step for a category wins
+# choice rows, so they are known good; a later step for a category wins. The GTK
+# row's id is portal-gtk, but the picks speak gtk, as the flag does
 app_picks_take() {
-    local entry
+    local entry cat name
     for entry in ${1//,/ }; do
         [[ -n $entry ]] || continue
-        APP_PICKS[${entry%%:*}]=${entry#*:}
+        cat=${entry%%:*}
+        name=${entry#*:}
+        [[ $cat == portals && $name == portal-gtk ]] && name=gtk
+        APP_PICKS[$cat]=$name
     done
     APP_PICKS_SET=true
 }
@@ -2050,6 +2127,9 @@ fi
 # back (it kept them when it took over)
 if (( ${#APP_REMOVALS[@]} )); then
     echo "==> Replacing ${APP_REMOVALS[*]} with your picks"
+    # the window keeps a note beside its log, where a line that scrolls past is
+    # easy to miss: this is the one thing the picks take away for good
+    [[ ${CYKLER_INSTALLER:-0} == 1 ]] && echo "@@cykler:note Replacing ${APP_REMOVALS[*]} with your picks"
     sudo pacman -Rns --noconfirm "${APP_REMOVALS[@]}" || echo "WARNING: ${APP_REMOVALS[*]} stayed; pacman says why above"
 fi
 if [[ ${APP_PICKS[portals]:-} == gtk ]] && wormhole_installed && wormhole_configured; then
