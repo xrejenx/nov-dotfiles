@@ -66,10 +66,13 @@ start from the same answers, so the same choices install the same things:
 
 | Step | What it asks | Starts on |
 |---|---|---|
-| Your system | The dotfiles, the SDDM login screen, the Wormhole portals | The dotfiles, on an account with no Hyprland config of its own |
+| Your system | The dotfiles, the SDDM login screen, and the desktop portals: GTK, or Wormhole — one of the two | The dotfiles, on an account with no Hyprland config of its own; the portals on GTK, or Wormhole where it already answers |
 | Features | The optional dependencies, a feature at a time | All of them |
-| Apps | Atlas, a terminal, a browser, an editor and a few more | Atlas, and whatever a keybind needs that nothing installed can do |
+| Apps | One app a category — a terminal, a browser, an editor, a file manager, a volume control — plus a few with no key of their own, and any app already installed that could answer a key, shown as a choice | What answers each key today, else what the keybinds would bring |
 | Dotfiles extras | The optional parts of the dotfiles, when those are picked | The ones you already have |
+
+An app already on the machine is a choice like any other: it starts picked — its key opens it — and
+picking another in its category is what replaces it, on Arch, with the package it arrived under.
 
 After those come the yes or no questions, only where they apply: removing a conflicting package, moving
 your own Hyprland config aside, turning off another password prompt or notification daemon that would
@@ -89,6 +92,7 @@ the shell is in, `./install.sh --gui` opens the window for add-ons, the login th
 | `--components zen,obsidian` | Which optional parts of the dotfiles to add (`all`, or `''` for none) |
 | `--with login-screen` | sddm and the [login theme](https://github.com/novae-dots/plugins), in your colours |
 | `--with wormhole` | AstraSuite's Material 3 desktop portals, built into `~/.local` |
+| `--app-picks browser:firefox,terminal:foot` | The app to answer each category's key, one a category: an app, or an installed alternate like `brave`, and `portals:gtk` / `portals:wormhole` for the desktop portals — a GTK pick puts the stock dialogs back where Wormhole answers |
 | `--apps atlas,firefox` | Ordinary apps to install along with the shell (`--list-apps` for the list, `''` for none) |
 | `--features ocr,fonts` | Only these optional dependency groups (`--list-features` for the list, `''` for none) |
 | `--install-deps false` | Skip the dependencies, if you already have them |

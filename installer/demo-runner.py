@@ -201,10 +201,21 @@ class Demo:
                 self.line(f"({i}/{len(apps)}) installing {app}", 0.3)
 
         for addon in addons:
-            self.phase(f"addon:{addon}", "Installing the " + addon.replace("-", " "), 0.96)
-            self.line("Installing the login screen theme to /usr/share/sddm/themes/novae", 0.4)
-            self.line("Created symlink '/etc/systemd/system/timers.target.wants/caelestia-sddm-net.timer'.", 0.4)
-            self.line("Login screen set to novae.", 0.3)
+            if addon == "wormhole":
+                self.phase(f"addon:{addon}", "Building the Wormhole portals", 0.96)
+                self.line("==> Building and installing Wormhole, the Material 3 desktop portal", 0.4)
+                self.line("Cloning AstraSuite/Wormhole into ~/.cache/novae/wormhole", 0.3)
+                self.line("-- Installing: ~/.local/bin/wormhole", 0.3)
+                self.line("Desktop portals now use Wormhole.", 0.3)
+            elif addon == "keybinds":
+                self.phase(f"addon:{addon}", "Installing the dotfiles and keybinds", 0.96)
+                self.line("==> Installing the dotfiles: the Hyprland config, a terminal and the app themes", 0.4)
+                self.line("-- Installing: ~/.config/hypr/variables.lua", 0.3)
+            else:
+                self.phase(f"addon:{addon}", "Installing the SDDM login screen", 0.96)
+                self.line("Installing the login screen theme to /usr/share/sddm/themes/novae", 0.4)
+                self.line("Created symlink '/etc/systemd/system/timers.target.wants/caelestia-sddm-net.timer'.", 0.4)
+                self.line("Login screen set to novae.", 0.3)
 
         self.wait(0.5)
         self.emit("note", text="autostarts")
@@ -226,12 +237,32 @@ def main():
     # the same add-on flags installer.qml hands install.sh
     addons = []
     for i, r in enumerate(rest):
-        if r == "--login-screen" or (r == "--with" and i + 1 < len(rest) and "login-screen" in rest[i + 1].split(",")) or (r.startswith("--with=") and "login-screen" in r[7:].split(",")):
-            addons = ["login-screen"]
+        if r == "--login-screen":
+            addons.append("login-screen")
+        elif r == "--with" and i + 1 < len(rest):
+            addons += [n for n in rest[i + 1].split(",") if n]
+        elif r.startswith("--with="):
+            addons += [n for n in r[7:].split(",") if n]
     apps = []
     for i, r in enumerate(rest):
         if r == "--apps" and i + 1 < len(rest):
-            apps = [n for n in rest[i + 1].split(",") if n]
+            apps += [n for n in rest[i + 1].split(",") if n]
+    # one pick a category: the window's radio groups. The picked apps join the
+    # apps phase, and the portals pair says which backend -- a wormhole pick runs
+    # the add-on, a GTK pick leaves the stock dialogs as they are
+    picks = []
+    for i, r in enumerate(rest):
+        if r == "--app-picks" and i + 1 < len(rest):
+            picks += [p for p in rest[i + 1].split(",") if p]
+        elif r.startswith("--app-picks="):
+            picks += [p for p in r[12:].split(",") if p]
+    for pick in picks:
+        category, _, name = pick.partition(":")
+        if category == "portals":
+            if name == "wormhole" and "wormhole" not in addons:
+                addons.append("wormhole")
+        elif name:
+            apps.append(name)
     demo = Demo(a.src, a.dir)
     try:
         demo.run(addons, apps)
