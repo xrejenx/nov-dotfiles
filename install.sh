@@ -427,8 +427,12 @@ settle_defaults() {
 }
 
 # -- choice_rows <step>; one line a choice, tab separated:
-#   step, id, label, summary, on, installed already, comes with the dotfiles, on with the dotfiles
-# "on" is how it starts out; the last two hold only while the dotfiles are picked
+#   step, id, label, summary, on, installed already, comes with the dotfiles, on with the dotfiles,
+#   category, kind
+# "on" is how it starts out; the next two hold only while the dotfiles are picked. "category" is
+# the key a row answers, one pick a category (terminal, browser, ... or portals); a row without
+# one is a switch on its own. "kind" marks a row that is not an installable choice, like an
+# installed alternate the keys could open instead.
 choice_rows() {
     local e name label summary on installed with auto wanted
     case "$1" in
@@ -436,14 +440,14 @@ choice_rows() {
             for e in "${ADDONS[@]}"; do
                 on=0
                 addon_wanted "$e" && on=1
-                printf 'addons\t%s\t%s\t%s\t%s\t0\t0\t0\n' "$e" "$(addon_label "$e")" "$(addon_summary "$e")" "$on"
+                printf 'addons\t%s\t%s\t%s\t%s\t0\t0\t0\t\t\n' "$e" "$(addon_label "$e")" "$(addon_summary "$e")" "$on"
             done
             ;;
         features)
             while IFS=$'\t' read -r name label summary _; do
                 on=0
                 in_list "$name" "$FEATURES" && on=1
-                printf 'features\t%s\t%s\t%s\t%s\t0\t0\t0\n' "$name" "$label" "$summary" "$on"
+                printf 'features\t%s\t%s\t%s\t%s\t0\t0\t0\t\t\n' "$name" "$label" "$summary" "$on"
             done < <("$SRC/install-deps.sh" --list-features)
             ;;
         apps)
@@ -456,15 +460,15 @@ choice_rows() {
                 app_installed "$name" && installed=1
                 app_with_dots "$name" && with=1
                 ! $APPS_NAMED && app_suggested "$name" && auto=1
-                printf 'apps\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$(app_field "$name" 2)" "$(app_field "$name" 3)" \
-                    "$on" "$installed" "$with" "$auto"
+                printf 'apps\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t\n' "$name" "$(app_field "$name" 2)" "$(app_field "$name" 3)" \
+                    "$on" "$installed" "$with" "$auto" "$(app_field "$name" 4)"
             done
             ;;
         components)
             for e in "${OPTIONAL_COMPONENTS[@]+"${OPTIONAL_COMPONENTS[@]}"}"; do
                 name=${e%%|*} on=0
                 { in_list "$name" "$COMPONENTS" || [[ $COMPONENTS == all ]]; } && on=1
-                printf 'components\t%s\t%s\t%s\t%s\t0\t0\t0\n' "$name" "$(component_label "$name")" \
+                printf 'components\t%s\t%s\t%s\t%s\t0\t0\t0\t\t\n' "$name" "$(component_label "$name")" \
                     "$(component_summary "$name" "${e#*|}")" "$on"
             done
             ;;
@@ -491,8 +495,9 @@ ask_step() {
     local step=$1 title=$2
     local -a ids=() labels=() sums=() on=() fixed=()
     local id label sum is inst with auto n reply bad mark
-    # not split on tabs: bash runs those together, and an empty field would vanish
-    while IFS=$'\037' read -r _ id label sum is inst with auto; do
+    # not split on tabs: bash runs those together, and an empty field would vanish. The two _s
+    # take the category and kind fields; one pick a category arrives with its own step
+    while IFS=$'\037' read -r _ id label sum is inst with auto _ _; do
         ids+=("$id") labels+=("$label") sums+=("$sum")
         if [[ $inst == 1 ]]; then
             fixed+=("already installed") is=1

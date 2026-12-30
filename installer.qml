@@ -43,8 +43,10 @@ ShellRoot {
     }]
 
     // every choice install.sh offers, in its order (--list-choices): the step it
-    // belongs to, and whether it starts on, is there already, comes with the
-    // dotfiles, or goes on along with them
+    // belongs to, whether it starts on, is there already, comes with the
+    // dotfiles, or goes on along with them, and the key it answers: choices in
+    // one category pick one, and kind marks what is not an installable choice,
+    // like an installed alternate
     property var offered: []
     property bool loaded: false
     property bool loadFailed: false
@@ -282,7 +284,7 @@ ShellRoot {
         stdout: StdioCollector {
             onStreamFinished: {
                 const rows = this.text.split("\n").map(l => l.split("\t"));
-                root.offered = rows.filter(f => f.length === 8).map(f => ({
+                root.offered = rows.filter(f => f.length === 10).map(f => ({
                             "step": f[0],
                             "id": f[1],
                             "label": f[2],
@@ -290,7 +292,9 @@ ShellRoot {
                             "on": f[4] === "1",
                             "installed": f[5] === "1",
                             "withDots": f[6] === "1",
-                            "auto": f[7] === "1"
+                            "auto": f[7] === "1",
+                            "category": f[8],
+                            "kind": f[9]
                         }));
                 root.conflict = rows.filter(f => f[0] === "conflict").map(f => f[1]).join(" and ");
                 root.pingDue = rows.some(f => f[0] === "ping");
